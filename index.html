@@ -57,7 +57,7 @@
   </div>
 
   <div id="msgs"></div>
-  <p class="hint">Es werden nur dein Vorname, dein Wunsch und dein Gruß an den DJ geschickt (über den Dienst ntfy.sh).
+  <p class="hint">Es werden nur dein Vorname, dein Wunsch und dein Gruß an den DJ geschickt.
   Keine Anmeldung, kein WLAN nötig – läuft über deine mobilen Daten.</p>
 </main>
 <script>
@@ -71,8 +71,9 @@ if (!gid) { gid = Math.random().toString(36).slice(2, 12) + Date.now().toString(
 document.getElementById("name").value = localStorage.getItem("pai_name") || "";
 if (!K) { document.getElementById("sendmsg").innerHTML = '<span class="err">Dieser Link ist unvollständig – bitte den QR-Code neu scannen.</span>'; document.getElementById("send").disabled = true; }
 
+const W = (new URLSearchParams(location.search).get("w") || "").replace(/\/+$/, "");
 function post(obj) {
-  return fetch(S + "/" + K, { method: "POST", body: JSON.stringify(obj) });
+  return fetch((W ? W : S) + "/" + K, { method: "POST", body: JSON.stringify(obj) });
 }
 function addMsg(text, cls) {
   const d = document.createElement("div"); d.className = "msg " + (cls || ""); d.textContent = text;
@@ -92,64 +93,4 @@ async function send() {
     if (!r.ok) throw new Error(r.status);
     out.textContent = "Abgeschickt – Antwort vom DJ kommt gleich hier unten.";
     document.getElementById("lied").value = ""; document.getElementById("gruss").value = "";
-  } catch (e) { out.innerHTML = '<span class="err">Senden hat nicht geklappt – Internet da? Nochmal probieren.</span>'; }
-  setTimeout(() => b.disabled = false, 8000);
-}
-let lastVote = 0;
-async function vote(v) {
-  const m = document.getElementById("votemsg");
-  if (Date.now() - lastVote < 60000) { m.textContent = "Danke, deine Stimme für dieses Lied ist schon angekommen."; return; }
-  lastVote = Date.now();
-  try { await post({ typ: "vote", gid, v }); m.textContent = v === "hot" ? "🔥 Angekommen!" : "👌 Notiert."; } catch (e) { m.textContent = "Hat nicht geklappt."; }
-}
-async function vote_ab(v) {
-  try { await post({ typ: "ab", gid, v }); document.getElementById("poll").hidden = true; addMsg("Deine Stimme zählt! 🗳️", "ok"); } catch (e) {}
-}
-let lastGruss = "";
-function showOptions(text, opts) {
-  const d = document.createElement("div"); d.className = "msg";
-  const p = document.createElement("div"); p.textContent = text; d.appendChild(p);
-  opts.forEach((o) => {
-    const b = document.createElement("button"); b.textContent = o; b.style.marginTop = "8px";
-    b.onclick = async () => {
-      d.querySelectorAll("button").forEach((x) => x.disabled = true);
-      const name = document.getElementById("name").value.trim() || localStorage.getItem("pai_name") || "Gast";
-      try { await post({ typ: "wunsch", gid, name, lied: o, gruss: lastGruss, auswahl: true }); b.textContent = "✓ " + o; } catch (e) {}
-    };
-    d.appendChild(b);
-  });
-  const none = document.createElement("button"); none.className = "not"; none.textContent = "Nichts davon";
-  none.onclick = () => { d.remove(); addMsg("Dann schreib bitte Interpret und Titel genauer 🙂", "warn"); };
-  d.appendChild(none);
-  document.getElementById("msgs").prepend(d);
-}
-// Handy war gesperrt / Seite neu geladen? -> Nachrichten der letzten Zeit nachholen, jede nur einmal zeigen
-const SEEN = new Set();
-function listen(topic, fn, since) {
-  const es = new EventSource(S + "/" + topic + "/sse?since=" + (since || "2h"));
-  es.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.event !== "message" || SEEN.has(m.id)) return;
-    SEEN.add(m.id); fn(JSON.parse(m.message), m.time || 0); } catch (e) {} };
-  return es;
-}
-if (K) {
-  listen(K + "-" + gid, (m) => {
-    if (m.typ !== "antwort") return;
-    if (m.status === "vorschlag" && Array.isArray(m.optionen)) { showOptions(m.text, m.optionen); return; }
-    addMsg(m.text, ["eingeplant", "gespielt", "doppelt"].includes(m.status) ? "ok" : (["neu", "später"].includes(m.status) ? "" : "warn"));
-  });
-  listen(K + "-info", (m, zeit) => {
-    if (m.typ === "jetzt") {
-      document.getElementById("nowcard").hidden = false;
-      document.getElementById("now").textContent = (m.artist ? m.artist + " – " : "") + m.title;
-      document.getElementById("nowfor").textContent = m.wunsch_von ? "Wunsch von " + m.wunsch_von + " 🎉" : "";
-      lastVote = 0;
-    } else if (m.typ === "umfrage" && Date.now() / 1000 - zeit < (m.sek || 90)) {
-      document.getElementById("pa").textContent = "A: " + m.A; document.getElementById("pb").textContent = "B: " + m.B;
-      document.getElementById("poll").hidden = false;
-      setTimeout(() => document.getElementById("poll").hidden = true, (m.sek || 90) * 1000);
-    } else if (m.typ === "text") addMsg(m.text, "ok");
-  }, "20m");
-}
-</script>
-</body>
-</html>
+  } catch (e) { out.innerHTML = '<span class="err">Senden hat nicht geklappt – Internet da? Nochmal probieren.
