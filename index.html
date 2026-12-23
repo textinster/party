@@ -23,6 +23,7 @@
   .ab button { background:linear-gradient(90deg,#5b2dff,var(--b)); }
   .msg { padding:10px 12px; border-radius:10px; background:#0f0c20; margin:8px 0; border-left:4px solid var(--b); }
   .msg.ok { border-color:#38e07b; } .msg.warn { border-color:#ffb020; }
+  .sel { outline:3px solid #fff; }
   .hint { color:var(--m); font-size:.8rem; margin-top:14px; line-height:1.35; }
   .err { color:#ff8a8a; }
 </style>
@@ -33,6 +34,12 @@
   <p class="sub" id="party">Wünsch dir was – der DJ baut es passend ein.</p>
 
   <div class="card now" id="nowcard" hidden>🔊 Jetzt läuft: <b id="now"></b><div id="nowfor" class="hint"></div></div>
+
+  <div class="card ab" id="nochmal" hidden>
+    <div>🗳️ <b>Nochmal spielen?</b> <span id="nm_t"></span></div>
+    <div class="hint" id="nm_h" style="margin-top:4px"></div>
+    <button id="nm_b" onclick="voteNochmal()">👍 Ja, nochmal!</button>
+  </div>
 
   <div class="card ab" id="poll" hidden>
     <div>🗳️ <b>Was soll als Nächstes laufen?</b></div>
@@ -52,12 +59,12 @@
 
   <div class="card">
     <div>Wie findest du das Lied gerade?</div>
-    <div class="row" style="margin-top:10px"><button class="hot" onclick="vote('hot')">🔥 Mehr davon</button><button class="not" onclick="vote('not')">👎 Weiter</button></div>
+    <div class="row" style="margin-top:10px"><button class="hot" id="v_hot" onclick="vote('hot')">🔥 Mehr davon</button><button class="not" id="v_not" onclick="vote('not')">👎 Weiter</button></div>
     <div id="votemsg" class="hint"></div>
   </div>
 
   <div id="msgs"></div>
-  <p class="hint">Es werden nur dein Vorname, dein Wunsch und dein Gruß an den DJ geschickt (über den Dienst ntfy.sh).
+  <p class="hint">Es werden nur dein Vorname, dein Wunsch und dein Gruß an den DJ geschickt (über Cloudflare, zur Reserve ntfy.sh).
   Keine Anmeldung, kein WLAN nötig – läuft über deine mobilen Daten.</p>
 </main>
 <script>
@@ -93,17 +100,44 @@ async function send() {
     lastGruss = gruss;
     const r = await post({ typ: "wunsch", gid, name, lied, gruss });
     if (!r.ok) throw new Error(r.status);
+    eilig();
     out.textContent = "Abgeschickt – Antwort vom DJ kommt gleich hier unten.";
     document.getElementById("lied").value = ""; document.getElementById("gruss").value = "";
   } catch (e) { out.innerHTML = '<span class="err">Senden hat nicht geklappt – Internet da? Nochmal probieren.</span>'; }
   setTimeout(() => b.disabled = false, 8000);
 }
-let lastVote = 0;
+// Eine Stimme je Handy und Lied, umentscheiden geht
+let lied = "", gestimmt = "";
+function voteZeigen() {
+  document.getElementById("v_hot").classList.toggle("sel", gestimmt === "hot");
+  document.getElementById("v_not").classList.toggle("sel", gestimmt === "not");
+}
 async function vote(v) {
   const m = document.getElementById("votemsg");
-  if (Date.now() - lastVote < 60000) { m.textContent = "Danke, deine Stimme für dieses Lied ist schon angekommen."; return; }
-  lastVote = Date.now();
-  try { await post({ typ: "vote", gid, v }); m.textContent = v === "hot" ? "🔥 Angekommen!" : "👌 Notiert."; } catch (e) { m.textContent = "Hat nicht geklappt."; }
+  if (gestimmt === v) { m.textContent = "Danke, deine Stimme für dieses Lied ist schon angekommen."; return; }
+  const alt = gestimmt; gestimmt = v; voteZeigen();
+  try { const r = await post({ typ: "vote", gid, v, lied }); if (!r.ok) throw 0; m.textContent = v === "hot" ? "🔥 Angekommen!" : "👌 Notiert."; }
+  catch (e) { gestimmt = alt; voteZeigen(); m.textContent = "Hat nicht geklappt – nochmal tippen."; }
+}
+// Nochmal-Abstimmung
+let NM = null, nmT = 0;
+function nochmalZeigen(m) {
+  const rest = m.bis * 1000 - Date.now();
+  if (rest < 5000) return;
+  NM = m;
+  document.getElementById("nm_t").textContent = m.titel;
+  document.getElementById("nm_h").textContent = "Lief vor Kurzem schon. Ab " + m.ziel + " Stimmen läuft es nochmal!";
+  const b = document.getElementById("nm_b"), ja = localStorage.getItem("pai_nm") === m.id;
+  b.disabled = ja; b.textContent = ja ? "✓ Du bist dafür" : "👍 Ja, nochmal!";
+  document.getElementById("nochmal").hidden = false;
+  clearTimeout(nmT); nmT = setTimeout(nochmalWeg, rest);
+}
+function nochmalWeg() { NM = null; document.getElementById("nochmal").hidden = true; }
+async function voteNochmal() {
+  if (!NM) return;
+  const b = document.getElementById("nm_b"), id = NM.id; b.disabled = true;
+  try { const r = await post({ typ: "nochmal", gid, id }); if (!r.ok) throw 0; localStorage.setItem("pai_nm", id); b.textContent = "✓ Du bist dafür"; }
+  catch (e) { b.disabled = false; b.textContent = "Hat nicht geklappt – nochmal tippen"; }
 }
 async function vote_ab(v) {
   try { await post({ typ: "ab", gid, v }); document.getElementById("poll").hidden = true; addMsg("Deine Stimme zählt! 🗳️", "ok"); } catch (e) {}
@@ -117,7 +151,7 @@ function showOptions(text, opts) {
     b.onclick = async () => {
       d.querySelectorAll("button").forEach((x) => x.disabled = true);
       const name = document.getElementById("name").value.trim() || localStorage.getItem("pai_name") || "Gast";
-      try { await post({ typ: "wunsch", gid, name, lied: o, gruss: lastGruss, auswahl: true }); b.textContent = "✓ " + o; } catch (e) {}
+      try { await post({ typ: "wunsch", gid, name, lied: o, gruss: lastGruss, auswahl: true }); b.textContent = "✓ " + o; eilig(); } catch (e) {}
     };
     d.appendChild(b);
   });
@@ -126,32 +160,99 @@ function showOptions(text, opts) {
   d.appendChild(none);
   document.getElementById("msgs").prepend(d);
 }
-// Handy war gesperrt / Seite neu geladen? -> Nachrichten der letzten Zeit nachholen, jede nur einmal zeigen
-const SEEN = new Set();
-function listen(topic, fn, since) {
-  const es = new EventSource(S + "/" + topic + "/sse?since=" + (since || "2h"));
-  es.onmessage = (ev) => { try { const m = JSON.parse(ev.data); if (m.event !== "message" || SEEN.has(m.id)) return;
-    SEEN.add(m.id); fn(JSON.parse(m.message), m.time || 0); } catch (e) {} };
-  return es;
-}
-if (K) {
-  listen(K + "-" + gid, (m) => {
+// ---- Empfang (23.12.: aktualisiert sich selbst, kein Neuladen von Hand mehr)
+// Weg 1: Cloudflare-Briefkasten (Version 3) wird abgefragt – nur solange die Seite sichtbar ist:
+//        45 s lang nach einem Wunsch alle 3 s, sonst alle 10 s, nach 5 min ohne Antippen alle 25 s (100.000 Abrufe am Tag frei).
+// Weg 2 (Reserve, wenn der Briefkasten alt ist oder ausfaellt): ntfy.sh live + jede Minute nachfragen.
+const SEEN = new Set(), T_ICH = K + "-" + gid, T_ALLE = K + "-info", START = Math.floor(Date.now() / 1000);
+let letzteId = "", letzteZeit = 0, es = null, lebt = 0, eiligBis = 0, letztePoll = 0, pollt = false, pauseBis = 0, jetztZeit = 0;
+let ntfyAn = !W, wId = 0, wFehler = 0, wZeit = 0, beruehrt = Date.now();
+function nachricht(ev) {
+  if (!ev || ev.event !== "message" || SEEN.has(ev.id)) return;
+  SEEN.add(ev.id);
+  if (!String(ev.id).startsWith("w") && (ev.time || 0) >= letzteZeit) { letzteId = ev.id; letzteZeit = ev.time || 0; }
+  let m; try { m = JSON.parse(ev.message); } catch (e) { return; }
+  const zeit = ev.time || 0;
+  if (ev.topic === T_ICH) {
     if (m.typ !== "antwort") return;
     if (m.status === "vorschlag" && Array.isArray(m.optionen)) { showOptions(m.text, m.optionen); return; }
     addMsg(m.text, ["eingeplant", "gespielt", "doppelt"].includes(m.status) ? "ok" : (["neu", "später"].includes(m.status) ? "" : "warn"));
-  });
-  listen(K + "-info", (m, zeit) => {
-    if (m.typ === "jetzt") {
-      document.getElementById("nowcard").hidden = false;
-      document.getElementById("now").textContent = (m.artist ? m.artist + " – " : "") + m.title;
-      document.getElementById("nowfor").textContent = m.wunsch_von ? "Wunsch von " + m.wunsch_von + " 🎉" : "";
-      lastVote = 0;
-    } else if (m.typ === "umfrage" && Date.now() / 1000 - zeit < (m.sek || 90)) {
-      document.getElementById("pa").textContent = "A: " + m.A; document.getElementById("pb").textContent = "B: " + m.B;
-      document.getElementById("poll").hidden = false;
-      setTimeout(() => document.getElementById("poll").hidden = true, (m.sek || 90) * 1000);
-    } else if (m.typ === "text") addMsg(m.text, "ok");
-  }, "20m");
+    return;
+  }
+  if (m.typ === "jetzt") {
+    if (zeit < jetztZeit) return;
+    jetztZeit = zeit;
+    const neu = (m.artist ? m.artist + " – " : "") + m.title;
+    document.getElementById("nowcard").hidden = false;
+    document.getElementById("now").textContent = neu;
+    document.getElementById("nowfor").textContent = m.wunsch_von ? "Wunsch von " + m.wunsch_von + " 🎉" : "";
+    if (neu !== lied) { lied = neu; gestimmt = ""; voteZeigen(); document.getElementById("votemsg").textContent = ""; }
+  } else if (m.typ === "nochmal") nochmalZeigen(m);
+  else if (m.typ === "nochmal_ende") { if (NM && NM.id === m.id) nochmalWeg(); if (m.ok && Date.now() / 1000 - zeit < 900) addMsg("Abgestimmt: „" + m.titel + "“ läuft nochmal! 🎉", "ok"); }
+  else if (m.typ === "umfrage" && Date.now() / 1000 - zeit < (m.sek || 90)) {
+    document.getElementById("pa").textContent = "A: " + m.A; document.getElementById("pb").textContent = "B: " + m.B;
+    document.getElementById("poll").hidden = false;
+    setTimeout(() => document.getElementById("poll").hidden = true, (m.sek || 90) * 1000);
+  } else if (m.typ === "text") addMsg(m.text, "ok");
+}
+function seit() { return letzteId || String(START - 7200); }
+function verbinden() {
+  if (es) es.close();
+  lebt = Date.now();
+  es = new EventSource(S + "/" + T_ICH + "," + T_ALLE + "/sse?since=" + seit());
+  const da = () => { lebt = Date.now(); };
+  es.onopen = da;
+  es.addEventListener("open", da); es.addEventListener("keepalive", da);
+  es.onmessage = (ev) => { da(); try { nachricht(JSON.parse(ev.data)); } catch (e) {} };
+}
+async function briefkasten() {
+  if (!W || pollt) return;
+  pollt = true; wZeit = Date.now();
+  try {
+    const r = await fetch(W + "/lesen/" + K + "/" + gid + "?nach=" + wId, { cache: "no-store" });
+    const d = JSON.parse(await r.text());                    // Version 2 antwortet mit einfachem Text -> Fehler -> Reserve
+    if (d.v !== 3) throw 0;
+    wFehler = 0;
+    if (ntfyAn) { ntfyAn = false; if (es) { es.close(); es = null; } }
+    d.m.forEach((x) => { wId = Math.max(wId, x.id);
+      nachricht({ event: "message", id: "w" + x.id, time: x.t, topic: x.ich ? T_ICH : T_ALLE, message: x.body }); });
+  } catch (e) {
+    if (++wFehler >= 2 && !ntfyAn) { ntfyAn = true; verbinden(); }
+  }
+  pollt = false;
+}
+async function nachfragen() {
+  if (pollt || Date.now() < pauseBis) return;
+  pollt = true; letztePoll = Date.now();
+  try {
+    const r = await fetch(S + "/" + T_ICH + "," + T_ALLE + "/json?poll=1&since=" + seit(), { cache: "no-store" });
+    if (r.status === 429) pauseBis = Date.now() + 60000;
+    else if (r.ok) (await r.text()).split("\n").filter(Boolean).forEach((z) => { try { nachricht(JSON.parse(z)); } catch (e) {} });
+  } catch (e) {}
+  pollt = false;
+}
+function eilig() { eiligBis = Date.now() + 45000; }
+function wach() {
+  if (document.hidden) return;
+  beruehrt = Date.now();
+  if (W) briefkasten();
+  if (ntfyAn) { verbinden(); nachfragen(); }
+}
+if (K) {
+  wach();
+  document.addEventListener("visibilitychange", wach);
+  document.addEventListener("pointerdown", () => { beruehrt = Date.now(); });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) wach(); });
+  window.addEventListener("online", wach);
+  setInterval(() => {
+    if (document.hidden) return;
+    const jetzt = Date.now();
+    const takt = jetzt < eiligBis ? 3000 : wFehler >= 2 ? 30000 : wFehler ? 3000 : jetzt - beruehrt < 300000 ? 10000 : 25000;
+    if (W && jetzt - wZeit >= takt) briefkasten();
+    if (!ntfyAn) return;
+    if (jetzt - letztePoll >= (jetzt < eiligBis ? 3000 : 60000)) nachfragen();
+    if (jetzt - lebt > 100000) verbinden();                    // kein Lebenszeichen (kommt sonst alle ~45 s)
+  }, 1000);
 }
 </script>
 </body>
