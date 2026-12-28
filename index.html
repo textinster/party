@@ -24,6 +24,10 @@
   .msg { padding:10px 12px; border-radius:10px; background:#0f0c20; margin:8px 0; border-left:4px solid var(--b); }
   .msg.ok { border-color:#38e07b; } .msg.warn { border-color:#ffb020; }
   .sel { outline:3px solid #fff; }
+  .mw { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid #ffffff14; }
+  .mw:first-of-type { border-top:0; } .mw div { flex:1; min-width:0; overflow-wrap:anywhere; } .mw small { display:block; color:var(--m); margin-top:2px; }
+  .mw button { width:auto; margin:0; padding:11px 14px; font-size:.95rem; background:#3a3556; white-space:nowrap; }
+  .mw button.ja { background:linear-gradient(90deg,#ff7a00,#ff2d55); }
   .hint { color:var(--m); font-size:.8rem; margin-top:14px; line-height:1.35; }
   .err { color:#ff8a8a; }
 </style>
@@ -63,9 +67,15 @@
     <div id="votemsg" class="hint"></div>
   </div>
 
+  <div class="card" id="meine" hidden>
+    <div>🎵 <b>Meine Wünsche</b></div>
+    <div id="meine_l" style="margin-top:6px"></div>
+  </div>
+
   <div id="msgs"></div>
   <p class="hint">Es werden nur dein Vorname, dein Wunsch und dein Gruß an den DJ geschickt (über Cloudflare, zur Reserve ntfy.sh).
   Keine Anmeldung, kein WLAN nötig – läuft über deine mobilen Daten.</p>
+  <p class="hint" style="text-align:center;margin-top:22px;letter-spacing:.04em">powered by <b>Michael S.</b></p>
 </main>
 <script>
 const P = new URLSearchParams(location.search);
@@ -76,7 +86,7 @@ if (N) document.getElementById("party").textContent = "🎉 " + N + " – wünsc
 let gid = localStorage.getItem("pai_gid");
 if (!gid) { gid = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); localStorage.setItem("pai_gid", gid); }
 document.getElementById("name").value = localStorage.getItem("pai_name") || "";
-if (!K) { document.getElementById("sendmsg").innerHTML = '<span class="err">Dieser Link ist unvollständig – bitte den QR-Code neu scannen.</span>'; document.getElementById("send").disabled = true; }
+if (!K) { document.getElementById("sendmsg").innerHTML = '<span class="err">Zum Wünschen bitte den QR-Code auf der Party scannen. 📱</span>'; document.getElementById("send").disabled = true; }
 
 // 22.12.: ntfy.sh nimmt Sendungen aus fremden Webseiten nicht mehr an -> ueber die Weiterleitung (Cloudflare Worker),
 // deren Adresse im QR-Code steht (?w=...). Ohne w: wie frueher direkt (geht nur noch, falls ntfy es wieder erlaubt).
@@ -160,6 +170,30 @@ function showOptions(text, opts) {
   d.appendChild(none);
   document.getElementById("msgs").prepend(d);
 }
+// Meine Wuensche: der DJ schickt die Liste, "Doch nicht" nimmt einen zurueck (zweimal tippen gegen Vertippen)
+let MW = [], mwZeit = 0, mwFrage = "", mwWeg = {}, mwT = 0;
+function meineZeigen() {
+  const box = document.getElementById("meine_l"), da = MW.filter((x) => !(mwWeg[x.id] > Date.now()));
+  document.getElementById("meine").hidden = !da.length;
+  box.textContent = "";
+  da.forEach((x) => {
+    const z = document.createElement("div"); z.className = "mw";
+    const t = document.createElement("div"); t.textContent = x.titel;
+    const s = document.createElement("small");
+    const uhr = x.eta ? new Date(x.eta * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "";
+    s.textContent = x.text + (uhr ? (x.text === "Eingeplant" ? " – gegen " : " – ab ") + uhr : ""); t.appendChild(s);
+    const b = document.createElement("button"); const ja = mwFrage === x.id;
+    b.textContent = ja ? "Wirklich weg?" : "Doch nicht"; if (ja) b.className = "ja";
+    b.onclick = () => zurueck(x, b);
+    z.append(t, b); box.appendChild(z);
+  });
+}
+async function zurueck(x, b) {
+  if (mwFrage !== x.id) { mwFrage = x.id; clearTimeout(mwT); mwT = setTimeout(() => { mwFrage = ""; meineZeigen(); }, 5000); meineZeigen(); return; }
+  mwFrage = ""; b.disabled = true;
+  try { const r = await post({ typ: "zurueck", gid, id: x.id }); if (!r.ok) throw 0; mwWeg[x.id] = Date.now() + 20000; eilig(); setTimeout(meineZeigen, 20500); meineZeigen(); }
+  catch (e) { meineZeigen(); addMsg("Hat nicht geklappt – nochmal tippen.", "warn"); }
+}
 // ---- Empfang (23.12.: aktualisiert sich selbst, kein Neuladen von Hand mehr)
 // Weg 1: Cloudflare-Briefkasten (Version 3) wird abgefragt – nur solange die Seite sichtbar ist:
 //        45 s lang nach einem Wunsch alle 3 s, sonst alle 10 s, nach 5 min ohne Antippen alle 25 s (100.000 Abrufe am Tag frei).
@@ -174,6 +208,7 @@ function nachricht(ev) {
   let m; try { m = JSON.parse(ev.message); } catch (e) { return; }
   const zeit = ev.time || 0;
   if (ev.topic === T_ICH) {
+    if (m.typ === "meine" && Array.isArray(m.liste)) { if (zeit >= mwZeit) { mwZeit = zeit; MW = m.liste; meineZeigen(); } return; }
     if (m.typ !== "antwort") return;
     if (m.status === "vorschlag" && Array.isArray(m.optionen)) { showOptions(m.text, m.optionen); return; }
     addMsg(m.text, ["eingeplant", "gespielt", "doppelt"].includes(m.status) ? "ok" : (["neu", "später"].includes(m.status) ? "" : "warn"));
