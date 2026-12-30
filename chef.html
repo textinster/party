@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"><!-- PartyAI-Chef -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>👑 Chef-Handy</title>
+<style>
+  :root { --bg:#0b0e16; --card:#161b28; --l:#ffffff1c; --a:#7c5cff; --b:#22d3ee; --t:#f2f5ff; --m:#9aa6c0; --g:#2ee59d; --r:#ff5a6e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--t); min-height:100vh; }
+  main { max-width:560px; margin:0 auto; padding:14px 12px 90px; }
+  h1 { font-size:1.3rem; margin:4px 0; display:flex; justify-content:space-between; align-items:center; } h2 { font-size:1rem; margin:0 0 8px; color:var(--m); }
+  #an { font-size:.85rem; font-weight:400; color:var(--m); }
+  .card { background:var(--card); border:1px solid var(--l); border-radius:16px; padding:14px; margin:10px 0; }
+  input { width:100%; padding:14px 12px; font-size:1.05rem; border-radius:12px; border:1px solid var(--l); background:#0c101a; color:var(--t); }
+  button { font-size:1rem; font-weight:700; min-height:48px; padding:10px 14px; border:1px solid var(--l); border-radius:12px; color:var(--t); background:#232a3c; cursor:pointer; }
+  button:active { transform:scale(.97); } button.s { background:#b4264a; border-color:#ff7a95; } button.n { background:#3b2f86; border-color:#8d74ff; } button.w { color:#ffb3bd; }
+  .r { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; } .r button { flex:1; }
+  .w { border-top:1px solid var(--l); padding:12px 0; } .w:first-child { border-top:0; } .w b { overflow-wrap:anywhere; } .w small, .m { color:var(--m); font-size:.88rem; }
+  .wer { color:var(--b); font-weight:700; } .g { font-style:italic; }
+  #sag { position:fixed; left:12px; right:12px; bottom:14px; max-width:536px; margin:0 auto; padding:14px; border-radius:14px; background:#10351f; border:1px solid var(--g); font-weight:600; }
+  #sag.f { background:#3d1520; border-color:var(--r); }
+  dialog { border:1px solid var(--l); border-radius:18px; background:var(--card); color:var(--t); width:min(94vw,520px); padding:16px; } dialog::backdrop { background:#000a; }
+  .sp { display:block; width:100%; text-align:left; margin-top:8px; font-weight:500; }
+  .fuss { text-align:center; color:var(--m); font-size:.75rem; margin-top:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>👑 Chef-Handy <span id="an">verbinde …</span></h1>
+  <div class="card"><div class="m">🔊 Jetzt läuft</div><b id="jetzt">–</b><div class="m" id="danach" style="margin-top:6px"></div>
+    <div class="r"><button onclick="tu({tu:'weiter'},this)">⏭ Nächstes Lied</button></div></div>
+  <div class="card"><h2>🎵 Mein Lied</h2>
+    <form onsubmit="suchen();return false"><input id="q" enterkeyhint="search" autocomplete="off" placeholder="z. B. Scooter Hyper Hyper"><div class="r"><button class="n">🔎 Suchen</button></div></form>
+    <div id="tr"></div></div>
+  <div class="card"><h2>📋 Wünsche <span id="anz"></span></h2><div id="offen" class="m">noch keine</div></div>
+  <details class="card"><summary class="m">Gespielt und gelöscht</summary><div id="rest"></div></details>
+  <div class="fuss">powered by Michael S.</div>
+</main>
+<dialog id="dl"><b id="dl_t"></b><div id="dl_s"></div><input id="dl_e" maxlength="180" placeholder="oder selbst schreiben …" style="margin-top:12px">
+  <div class="r"><button onclick="dl.close()">Abbrechen</button><button class="n" id="dl_ok" onclick="fertig(dl_e.value)">Senden</button></div></dialog>
+<div id="sag" hidden></div>
+<script>
+const $ = (i) => document.getElementById(i), dl = $("dl"), dl_e = $("dl_e");
+let P = new URLSearchParams(location.hash.slice(1));
+try { if (P.get("c")) localStorage.setItem("pai_chef", location.hash.slice(1)); else P = new URLSearchParams(localStorage.getItem("pai_chef") || ""); } catch (e) {}
+const K = P.get("k"), C = P.get("c"), W = (P.get("w") || "").replace(/\/+$/, "");
+const START = Date.now() / 1000;
+let nach = 0, V = 0, TEILE = {}, STAND = null, letzter = 0, wahl = null, sagT = 0;
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
+function sag(t, ok) { const s = $("sag"); s.textContent = t; s.className = ok ? "" : "f"; s.hidden = false; clearTimeout(sagT); sagT = setTimeout(() => s.hidden = true, 6000); }
+async function post(o) {
+  const r = await fetch(W + "/" + K, { method: "POST", body: JSON.stringify(Object.assign({ typ: "chef", c: C, n: Math.random().toString(36).slice(2) + Date.now() }, o)) });
+  if (!r.ok) throw new Error(r.status);
+}
+async function tu(o, b) {
+  if (b) { b.disabled = true; setTimeout(() => b.disabled = false, 2500); }
+  try { await post(o); if (o.tu !== "suche") sag("… ist unterwegs", true); } catch (e) { sag("Kein Netz – bitte nochmal", false); }
+}
+function suchen() { const q = $("q").value.trim(); if (q.length < 2) return; $("q").blur(); $("tr").textContent = "… suche"; tu({ tu: "suche", q }); }
+function treffer(m) {
+  const d = $("tr"); d.textContent = "";
+  if (!m.l.length) { d.textContent = "Nichts gefunden – mit Interpret und Titel probieren"; return; }
+  for (const x of m.l) {
+    const z = el("div", "w"); z.append(el("b", "", x.l), el("br"), el("small", "", x.x));
+    if (!x.z) { const r = el("div", "r"), a = el("button", "s", "▶ SOFORT"), b = el("button", "n", "⏭ Als Nächstes");
+      a.onclick = () => tu({ tu: "lied", k: x.k, sofort: true }, a); b.onclick = () => tu({ tu: "lied", k: x.k, sofort: false }, b); r.append(a, b); z.append(r); }
+    d.append(z);
+  }
+}
+const SPRUCH = { weg: ["", "So nicht, mein Freund! 😄", "Das passt heute nicht zur Party.", "Das lief schon, wünsch dir was anderes!"],
+  text: ["So nicht, mein Freund! 😄", "Kommt noch, Geduld! 😉", "Komm mal zum DJ-Pult.", "Super Wunsch! 🔥"] };
+function fragen(art, x) {
+  wahl = { art, id: x.i }; $("dl_t").textContent = (art === "weg" ? "🗑 Löschen: " : "💬 An " + x.n + ": ") + x.l; dl_e.value = ""; const d = $("dl_s"); d.textContent = "";
+  for (const s of SPRUCH[art]) { const b = el("button", "sp", s || "Einfach löschen (Gast bekommt eine freundliche Absage)"); b.onclick = () => fertig(s); d.append(b); }
+  $("dl_ok").textContent = art === "weg" ? "Löschen + senden" : "Senden"; dl.showModal();
+}
+function fertig(t) { if (wahl.art === "text" && !t.trim()) return; dl.close(); tu({ tu: wahl.art, id: wahl.id, text: t }); }
+function zeigen() {
+  const S = STAND; if (!S) return;
+  $("jetzt").textContent = S.jetzt || (S.modus === "aus" ? "Party ist aus" : "–"); $("danach").textContent = S.danach.length ? "Danach: " + S.danach.join(" · ") : "";
+  const o = S.w.filter((x) => x.a === "offen"), a = S.w.filter((x) => x.a !== "offen"); $("anz").textContent = o.length ? "(" + o.length + ")" : "";
+  for (const [ziel, L] of [[$("offen"), o], [$("rest"), a]]) {
+    ziel.textContent = ""; if (!L.length) { ziel.textContent = "noch keine"; continue; }
+    for (const x of L) {
+      const z = el("div", "w"); z.append(el("span", "wer", x.n), el("br"), el("b", "", x.l), el("br"));
+      z.append(el("small", "", (x.e ? "⏰ gegen " + new Date(x.e * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " · " : "") + x.s + (x.z ? " · gewünscht " + x.z : "")));
+      if (x.g) z.append(el("br"), el("small", "g", "„" + x.g + "“"));
+      const r = el("div", "r"), t = el("button", "", "💬"); t.onclick = () => fragen("text", x);
+      if (x.a === "offen") {
+        const s = el("button", "s", "▶ Sofort"), n = el("button", "n", "⏭ Nächstes"), w = el("button", "w", "🗑");
+        s.onclick = () => tu({ tu: "vor", id: x.i, sofort: true }, s); n.onclick = () => tu({ tu: "vor", id: x.i, sofort: false }, n); w.onclick = () => fragen("weg", x);
+        r.append(s, n, t, w);
+      } else r.append(t);
+      z.append(r); ziel.append(z);
+    }
+  }
+}
+function nachricht(m, t) {
+  if (m.typ === "stand") {
+    if (m.v <= V) return;
+    const T = TEILE[m.v] = TEILE[m.v] || {}; T[m.teil] = m;
+    if (Object.keys(T).length < m.von) return;
+    V = m.v; STAND = Object.assign({}, T[0], { w: [].concat(...Array.from({ length: m.von }, (_, i) => T[i].w)) }); TEILE = {}; letzter = Date.now(); zeigen();
+  } else if (t < START - 5) return;
+  else if (m.typ === "sag") sag(m.text, m.ok);
+  else if (m.typ === "treffer") treffer(m);
+}
+let laeuft = false, tDa = 0, versatz = 0;
+async function runde() {
+  if (laeuft || document.hidden || !C) return; laeuft = true;
+  try {
+    if (Date.now() - tDa > 60000) { await post({ tu: "da", neu: !tDa || !STAND }); tDa = Date.now(); }
+    const r = await fetch(W + "/lesen/" + K + "/" + C + "?nach=" + nach, { cache: "no-store" }), j = await r.json();
+    versatz = Date.now() / 1000 - j.jetzt;
+    for (const x of j.m || []) { nach = Math.max(nach, x.id); try { nachricht(JSON.parse(x.body), x.t + versatz); } catch (e) {} }
+    $("an").textContent = letzter ? "🟢 verbunden" : "warte auf den DJ …";
+  } catch (e) { $("an").textContent = "🔴 kein Netz"; }
+  laeuft = false;
+}
+if (!K || !C || !W) $("an").textContent = "Bitte den Chef-Code am DJ-Pult abfotografieren";
+setInterval(runde, 1700); runde();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { tDa = Math.min(tDa, Date.now() - 50000); runde(); } });
+</script>
+</body>
+</html>
